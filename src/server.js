@@ -10,6 +10,13 @@ import * as tar from "tar";
 
 import { createBookingAlert } from "./booking-alert.js";
 import { reclaimForeignGatewayLease } from "./gateway-lease.js";
+import {
+  buildEvictScript,
+  gatewayIsIdle,
+  heapSummary,
+  parseGatewayStatus,
+  wantIdleRestart,
+} from "./memory-guard.js";
 
 // Migrate deprecated CLAWDBOT_* env vars → OPENCLAW_* so existing Railway deployments
 // keep working. Users should update their Railway Variables to use the new names.
@@ -138,6 +145,7 @@ function isConfigured() {
 })();
 
 let gatewayProc = null;
+let gatewayStartedAt = 0;
 // True while the wrapper itself is stopping the gateway (restart/stop/restore), so the
 // supervisor does not revive it. Cleared when a new gateway is spawned.
 let gatewayExpectedStop = false;
@@ -281,9 +289,9 @@ function evictPageCache() {
   if (cacheEvictRunning) return;
   cacheEvictRunning = true;
   const dirs = [os.tmpdir(), STATE_DIR].filter((d) => fs.existsSync(d));
-  const script =
-    'find "$@" -xdev -type f ! -name "*.sqlite*" ! -name "*-wal" ! -name "*-shm" -print0 2>/dev/null' +
-    " | xargs -0 -r -n64 sh -c 'for f; do dd if=\"$f\" iflag=nocache count=0 2>/dev/null; done' _";
+  // Only files over 1 MiB are visited by dd (see memory-guard.js): same page-cache effect,
+  // ~300 forks instead of ~75k per run.
+  const script = buildEvictScript();
   const proc = childProcess.spawn("nice", ["-n", "19", "sh", "-c", script, "_", ...dirs], {
     stdio: "ignore",
   });
@@ -355,9 +363,98 @@ function startMemoryLogging() {
   setInterval(logMemoryStats, MEM_LOG_MIN * 60_000).unref();
 }
 
+// Idle-gated restart. The gateway's RSS ratchets up after bursts of work (1.3 GB -> 3.7 GB
+// over 5 days on 27 Nov - 2 Dec 2026) and is only released by a restart, and Railway bills
+// the memory 24/7. Restart it when it is bloated AND really idle, preferably in a quiet
+// window at night, so no reply is interrupted. The RSS watchdog below stays as the
+// safety net for runaway growth.
+//   OPENCLAW_IDLE_RESTART=0                 turn the whole feature off
+//   OPENCLAW_IDLE_RESTART_NIGHT_RSS_MB      restart in the quiet window above this (default 2000)
+//   OPENCLAW_IDLE_RESTART_WINDOW_START_UTC  quiet window start hour, UTC (default 21 = 02:30 IST)
+//   OPENCLAW_IDLE_RESTART_WINDOW_HOURS      quiet window length, 0 disables night restarts (default 2)
+//   OPENCLAW_IDLE_RESTART_DAY_RSS_MB        restart at any hour above this while idle, 0 disables (default 3200)
+const envInt = (name, dflt) => {
+  const n = Number.parseInt(process.env[name] ?? "", 10);
+  return Number.isFinite(n) ? n : dflt;
+};
+const IDLE_RESTART_ENABLED = process.env.OPENCLAW_IDLE_RESTART !== "0";
+const IDLE_RESTART_CFG = {
+  nightRssMb: envInt("OPENCLAW_IDLE_RESTART_NIGHT_RSS_MB", 2000),
+  dayRssMb: envInt("OPENCLAW_IDLE_RESTART_DAY_RSS_MB", 3200),
+  windowStartUtc: envInt("OPENCLAW_IDLE_RESTART_WINDOW_START_UTC", 21),
+  windowHours: envInt("OPENCLAW_IDLE_RESTART_WINDOW_HOURS", 2),
+  minUptimeMs: 60 * 60_000,
+  minGapMs: 3 * 60 * 60_000,
+};
+let lastIdleRestartAt = 0;
+
+async function gatewayStatus() {
+  const r = await runCmd(OPENCLAW_NODE, clawArgs(["gateway", "call", "status", "--json"]), {
+    timeoutMs: 30_000,
+  });
+  return r.code === 0 ? parseGatewayStatus(r.output) : null;
+}
+
+// A codex app-server that burned CPU in the last 10 minutes means a run is in flight.
+function codexRecentlyBusy() {
+  const cutoff = Date.now() - 10 * 60_000;
+  for (const v of codexIdle.values()) if (v.idleSince > cutoff) return true;
+  return false;
+}
+
+async function maybeIdleRestart() {
+  if (!IDLE_RESTART_ENABLED || !gatewayProc?.pid || gatewayStarting) return;
+  const rssMb = readRssMb(gatewayProc.pid);
+  const now = Date.now();
+  const reason = wantIdleRestart(
+    {
+      rssMb,
+      uptimeMs: now - gatewayStartedAt,
+      sinceLastMs: now - lastIdleRestartAt,
+      hourUtc: new Date(now).getUTCHours(),
+    },
+    IDLE_RESTART_CFG,
+  );
+  if (!reason) return;
+  // Confirm idleness twice, 30 s apart, with the gateway's own view of in-flight work.
+  for (let i = 0; i < 2; i++) {
+    if (codexRecentlyBusy()) return;
+    const status = await gatewayStatus();
+    if (!gatewayIsIdle(status)) return;
+    if (i === 0) await sleep(30_000);
+  }
+  if (!gatewayProc?.pid || gatewayStarting || codexRecentlyBusy()) return;
+  console.warn(`[wrapper] idle gateway RSS ${rssMb} MiB (${reason}); restarting to release memory`);
+  lastIdleRestartAt = Date.now();
+  try {
+    await restartGateway();
+  } catch (err) {
+    console.error(`[wrapper] idle restart failed: ${String(err)}`);
+  }
+}
+
+// Hourly heap breakdown so the next RSS ratchet can be attributed (JS heap vs native).
+const HEAP_LOG_MIN = envInt("OPENCLAW_HEAP_LOG_MIN", 60);
+async function logGatewayHeap() {
+  if (!gatewayProc?.pid || gatewayStarting) return;
+  const line = heapSummary(await gatewayStatus());
+  if (line) console.log(`[wrapper][heap] ${line}`);
+}
+
+function startIdleRestart() {
+  if (HEAP_LOG_MIN) {
+    setTimeout(() => logGatewayHeap().catch(() => {}), 5 * 60_000).unref();
+    setInterval(() => logGatewayHeap().catch(() => {}), HEAP_LOG_MIN * 60_000).unref();
+  }
+  setInterval(() => {
+    maybeIdleRestart().catch((err) => console.error(`[wrapper] idle restart check error: ${String(err)}`));
+  }, GATEWAY_RSS_CHECK_MS).unref();
+}
+
 function startMemoryWatchdog() {
   startMemoryLogging();
   startCacheEviction();
+  startIdleRestart();
   if (!GATEWAY_MAX_RSS_MB && !CODEX_REAP_IDLE_MIN) return;
   setInterval(() => {
     try {
@@ -473,6 +570,7 @@ async function startGateway() {
     OPENCLAW_GATEWAY_TOKEN,
   ];
 
+  gatewayStartedAt = Date.now();
   gatewayProc = childProcess.spawn(OPENCLAW_NODE, clawArgs(args), {
     stdio: "inherit",
     env: {
