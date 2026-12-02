@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 
 import {
-  EVICT_FIND_FILTER,
+  evictFindFilter,
   buildEvictScript,
   gatewayIsIdle,
   heapSummary,
@@ -23,21 +23,27 @@ const idleStatus = {
   sessions: { count: 345 },
 };
 
-test("evict script visits only big non-sqlite files", () => {
+function listed(includeSqlite) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "evict-"));
   fs.writeFileSync(path.join(dir, "small.bin"), Buffer.alloc(10_000));
-  fs.writeFileSync(path.join(dir, "big.bin"), Buffer.alloc(2 * 1024 * 1024));
-  fs.writeFileSync(path.join(dir, "big.sqlite"), Buffer.alloc(2 * 1024 * 1024));
-  fs.writeFileSync(path.join(dir, "big.sqlite-wal"), Buffer.alloc(2 * 1024 * 1024));
-  fs.writeFileSync(path.join(dir, "big.db-shm"), Buffer.alloc(2 * 1024 * 1024));
-  // Same find filter as the evictor, listing instead of calling dd.
-  const out = childProcess.spawnSync("find", [dir, ...EVICT_FIND_FILTER], { encoding: "utf8" }).stdout;
-  assert.deepEqual(out.trim().split("\n").map((p) => path.basename(p)), ["big.bin"]);
+  for (const n of ["big.bin", "big.sqlite", "big.db", "big.sqlite-wal", "big.sqlite-shm", "big.sqlite-journal"]) {
+    fs.writeFileSync(path.join(dir, n), Buffer.alloc(2 * 1024 * 1024));
+  }
+  const out = childProcess.spawnSync("find", [dir, ...evictFindFilter({ includeSqlite })], { encoding: "utf8" }).stdout;
   fs.rmSync(dir, { recursive: true, force: true });
+  return out.trim().split("\n").map((p) => path.basename(p)).sort();
+}
+
+test("busy: evict only big non-database files", () => {
+  assert.deepEqual(listed(false), ["big.bin"]);
+});
+
+test("idle: also evict SQLite databases, never WAL/SHM/journal", () => {
+  assert.deepEqual(listed(true), ["big.bin", "big.db", "big.sqlite"]);
 });
 
 test("evict script is valid sh and takes the dirs as arguments", () => {
-  const script = buildEvictScript();
+  const script = buildEvictScript({ includeSqlite: true });
   assert.match(script, /-size \+1M/);
   assert.match(script, /^find "\$@"/);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "evict-"));

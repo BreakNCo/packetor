@@ -9,29 +9,26 @@
 //      never comes back down until it is restarted.
 
 // find(1) selection for the evictor. Only files over 1 MiB can hold a meaningful amount of
-// page cache; skipping the rest cuts the forks from ~75k to a few hundred. SQLite files and
-// their WAL/SHM stay excluded so live databases keep their cache.
+// page cache; skipping the rest cuts the forks from ~75k to a few hundred. WAL, SHM and
+// journal files are always excluded (SQLite maps the shared-memory index and the WAL is hot
+// while writing).
+//
+// SQLite database files are included only while the bot is idle. Measured 2 Dec 2026:
+// dropping the cache of the three big agent/state DBs freed 448 MB and only 1 MB came back
+// in the next 100 s (nothing reads them while idle). But a cold read from the volume costs
+// about 2 ms per page, so during active runs the DB cache is left alone.
 export const EVICT_MIN_SIZE = "+1M";
-export const EVICT_FIND_FILTER = [
-  "-xdev",
-  "-type",
-  "f",
-  "-size",
-  EVICT_MIN_SIZE,
-  "!",
-  "-name",
-  "*.sqlite*",
-  "!",
-  "-name",
-  "*-wal",
-  "!",
-  "-name",
-  "*-shm",
-];
+const EVICT_BASE = ["-xdev", "-type", "f", "-size", EVICT_MIN_SIZE, "!", "-name", "*-wal", "!", "-name", "*-shm", "!", "-name", "*-journal"];
 
-export function buildEvictScript() {
+export function evictFindFilter({ includeSqlite }) {
+  return includeSqlite ? [...EVICT_BASE] : [...EVICT_BASE, "!", "-name", "*.sqlite*", "!", "-name", "*.db"];
+}
+
+export function buildEvictScript({ includeSqlite = false } = {}) {
   const q = (s) => `"${s}"`;
-  const filter = EVICT_FIND_FILTER.map((a) => (/[*!]/.test(a) ? q(a) : a)).join(" ");
+  const filter = evictFindFilter({ includeSqlite })
+    .map((a) => (/[*!]/.test(a) ? q(a) : a))
+    .join(" ");
   return (
     `find "$@" ${filter} -print0 2>/dev/null` +
     " | xargs -0 -r -n64 sh -c 'for f; do dd if=\"$f\" iflag=nocache count=0 2>/dev/null; done' _"
