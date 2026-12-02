@@ -281,7 +281,7 @@ function reapIdleCodex() {
 // graph counts (measured: ~4.5 GB of a 7.1 GB reading came from /tmp). Asking the
 // kernel to drop the cached pages (posix_fadvise DONTNEED via `dd iflag=nocache`)
 // deletes nothing and is safe; files are simply re-read from disk if used again.
-// SQLite DBs and WAL/SHM files are skipped so live databases keep their cache.
+// SQLite WAL/SHM/journal files are always skipped; database files are dropped only while idle.
 const CACHE_EVICT_MIN = Number.parseInt(process.env.OPENCLAW_CACHE_EVICT_MIN ?? "5", 10);
 let cacheEvictRunning = false;
 
@@ -291,7 +291,8 @@ function evictPageCache() {
   const dirs = [os.tmpdir(), STATE_DIR].filter((d) => fs.existsSync(d));
   // Only files over 1 MiB are visited by dd (see memory-guard.js): same page-cache effect,
   // ~300 forks instead of ~75k per run.
-  const script = buildEvictScript();
+  // Cached SQLite databases are dropped only while no codex run is busy (see memory-guard.js).
+  const script = buildEvictScript({ includeSqlite: !codexRecentlyBusy() });
   const proc = childProcess.spawn("nice", ["-n", "19", "sh", "-c", script, "_", ...dirs], {
     stdio: "ignore",
   });
