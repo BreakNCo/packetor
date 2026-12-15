@@ -3,10 +3,7 @@
   "channels": {
     "1566350552269328506": {
       "enabled": true,
-      "requireMention": false,
-      "autoThread": true,
-      "autoThreadName": "message",
-      "autoArchiveDuration": 4320
+      "requireMention": false
     },
     "*": { "enabled": true, "requireMention": true }
   }
