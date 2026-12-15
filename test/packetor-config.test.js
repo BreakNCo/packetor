@@ -53,7 +53,7 @@ test("sync.sh exits 0 without a token and applies config + one managed AGENTS.md
   assert.match(log, /skills\.load\.extraDirs/);
   assert.match(log, /channels\.discord\.guilds\.1447134676366921783\.channels/);
   assert.match(log, /"requireMention":false/);
-  assert.match(log, /"autoThread":true/);
+  assert.doesNotMatch(log, /autoThread/);  // the bot opens threads itself, only for a company post
   assert.match(log, /agents\.defaults\.maxConcurrent 10/);
   assert.match(log, /tools\.media\.audio/);
   assert.match(log, /agents\.defaults\.silentReply\.group "allow"/);

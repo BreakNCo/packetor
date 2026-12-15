@@ -102,15 +102,15 @@ apply_config() {
   fi
   set_json skills.load.extraDirs "$(jq -cn --arg d "$SKILLS_DIR" '[$d]')"
   set_json skills.load.watch true
-  # Un-mentioned posts (only #leads-capture accepts them) must stay normal requests: OpenClaw drops
-  # a channel's autoThread for "room_event" messages, so posts would not get their own thread and
-  # would queue in one channel session.
+  # Un-mentioned posts (only #leads-capture accepts them) must stay normal requests, not ambient "room_event"
+  # messages. The channel has no autoThread (off since 16 Dec: it left an empty thread under every message);
+  # the bot opens a thread itself, only for a post about one company whose lead has none yet.
   set_json messages.groupChat.unmentionedInbound '"user_request"'
   # A silent turn (NO_REPLY for chatter, or after handing research to a background agent) is not a failure.
   set_json agents.defaults.silentReply.group '"allow"'
   # Typing indicator from the first second for the Discord agent (does not change who it answers).
   set_json agents.entries.discord-ops.typingMode '"instant"'
-  # each #leads-capture post runs in its own thread session, so several can run at once
+  # lead threads and other channels run in their own sessions, so several can run at once
   set_json agents.defaults.maxConcurrent 10
   # Voice notes: transcribe with OpenAI gpt-4o-transcribe (already authorised through the OAuth login) and give it a spelling
   # hint, because company names are unusual brand spellings. The company itself still comes from what a person types.
