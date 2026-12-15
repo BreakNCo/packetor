@@ -106,6 +106,10 @@ apply_config() {
   # messages. The channel has no autoThread (off since 16 Dec: it left an empty thread under every message);
   # the bot opens a thread itself, only for a post about one company whose lead has none yet.
   set_json messages.groupChat.unmentionedInbound '"user_request"'
+  # #leads-capture posts share one channel session, so the bot must not also be handed the last 20 channel messages
+  # (default historyLimit): on 15 Dec it did a pending Atticube request while answering a MySkills post. 0 keeps the
+  # message being answered and its reply parent; explicit `message read` calls are unchanged.
+  set_json channels.discord.historyLimit 0
   # A silent turn (NO_REPLY for chatter, or after handing research to a background agent) is not a failure.
   set_json agents.defaults.silentReply.group '"allow"'
   # Typing indicator from the first second for the Discord agent (does not change who it answers).
