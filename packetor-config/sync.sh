@@ -106,6 +106,10 @@ apply_config() {
   # messages. The channel has no autoThread (off since 16 Dec: it left an empty thread under every message);
   # the bot opens a thread itself, only for a post about one company whose lead has none yet.
   set_json messages.groupChat.unmentionedInbound '"user_request"'
+  # Only a real @ mention (or a Reply to the bot) counts where a mention is required. A text pattern "packetor" woke
+  # the bot on 22 Dec 2026 for a post to a colleague about "packetor-skills". Keep the empty list: without it
+  # OpenClaw can derive patterns from the agent's name.
+  set_json agents.entries.discord-ops.groupChat.mentionPatterns '[]'
   # #leads-capture posts share one channel session, so the bot must not also be handed the last 20 channel messages
   # (default historyLimit): on 15 Dec it did a pending Atticube request while answering a MySkills post. 0 keeps the
   # message being answered and its reply parent; explicit `message read` calls are unchanged.
