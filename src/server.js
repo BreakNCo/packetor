@@ -1876,7 +1876,8 @@ const server = app.listen(PORT, "0.0.0.0", async () => {
   const packetorSync = path.join(process.cwd(), "packetor-config", "sync.sh");
   if (process.env.PACKETOR_CONFIG_SYNC !== "0" && fs.existsSync(packetorSync)) {
     try {
-      const r = await runCmd("bash", [packetorSync], { timeoutMs: 3 * 60 * 1000 });
+      // Needed 217 s on 23 Dec 2026 and was killed at the old 3 minute limit.
+      const r = await runCmd("bash", [packetorSync], { timeoutMs: 8 * 60 * 1000 });
       for (const line of redactSecrets(r.output || "").split("\n").filter(Boolean)) console.log(line);
       if (r.code !== 0) console.warn(`[wrapper] packetor-config sync exited ${r.code} (continuing)`);
     } catch (err) {

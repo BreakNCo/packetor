@@ -132,3 +132,23 @@ test("sync.sh does not rewrite string settings that `config get` prints unquoted
   assert.match(r.stdout, /config: messages\.groupChat\.unmentionedInbound already set/);
   assert.doesNotMatch(fs.readFileSync(calls, "utf8"), /unmentionedInbound/);
 });
+
+test("sync.sh does the quick file steps before the slow config calls and reads each setting once", () => {
+  const { dir, ws, env } = setup();
+  const gets = path.join(dir, "gets.log");
+  fs.writeFileSync(
+    path.join(dir, "bin", "openclaw"),
+    `#!/bin/sh\nif [ "$2" = "set" ]; then exit 0; fi\nif [ "$2" = "get" ]; then echo "$3" >> "${gets}"; fi\nexit 1\n`,
+    { mode: 0o755 },
+  );
+  fs.mkdirSync(path.join(ws, "config"));
+  fs.writeFileSync(path.join(ws, "config", "mcporter.json"), JSON.stringify({ mcpServers: {} }));
+  const r = run(env);
+  assert.equal(r.status, 0, r.stderr);
+  const firstConfig = r.stdout.indexOf("config: ");
+  assert.ok(firstConfig > 0);
+  assert.ok(r.stdout.indexOf("mcporter: global config linked") < firstConfig);
+  assert.ok(r.stdout.indexOf("agents: leads-capture block") < firstConfig);
+  const read = fs.readFileSync(gets, "utf8").trim().split("\n");
+  assert.deepEqual(read, [...new Set(read)]);
+});
