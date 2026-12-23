@@ -5,6 +5,11 @@
       "enabled": true,
       "requireMention": false
     },
+    "1459118656507220140": {
+      "enabled": true,
+      "requireMention": false,
+      "systemPrompt": "#sales-general. In its threads you see every message without being tagged, and most are teammates talking to each other. Each thread is named after its company. Answer only when the message (1) asks you for something: look up, log, schedule, draft, remind, change a stage; (2) answers a question you just asked, or replies to you; or (3) tells what happened or was agreed with the company (met, called, sent, they replied, meeting set, won, lost): log it as a company update. Anything else (talk between people, a message to a named teammate, a file or link shared with no ask, opinions, plans still being discussed, thanks, greetings, emoji) gets exactly NO_REPLY as your whole answer: no tool call, no message, no reaction. When unsure, NO_REPLY. In the #sales-general channel itself you answer only when tagged."
+    },
     "*": { "enabled": true, "requireMention": true }
   }
 }
