@@ -17,6 +17,7 @@ import {
   parseGatewayStatus,
   wantIdleRestart,
 } from "./memory-guard.js";
+import { syncNeedsRerun } from "./packetor-sync.js";
 
 // Migrate deprecated CLAWDBOT_* env vars → OPENCLAW_* so existing Railway deployments
 // keep working. Users should update their Railway Variables to use the new names.
@@ -1874,15 +1875,21 @@ const server = app.listen(PORT, "0.0.0.0", async () => {
   // checked-in OpenClaw/Discord settings and agent routing blocks. Idempotent and best-effort:
   // a failure here must never keep the gateway from starting. Disable with PACKETOR_CONFIG_SYNC=0.
   const packetorSync = path.join(process.cwd(), "packetor-config", "sync.sh");
-  if (process.env.PACKETOR_CONFIG_SYNC !== "0" && fs.existsSync(packetorSync)) {
+  const runPacketorSync = async () => {
     try {
       // Needed 217 s on 23 Dec 2026 and was killed at the old 3 minute limit.
       const r = await runCmd("bash", [packetorSync], { timeoutMs: 8 * 60 * 1000 });
       for (const line of redactSecrets(r.output || "").split("\n").filter(Boolean)) console.log(line);
       if (r.code !== 0) console.warn(`[wrapper] packetor-config sync exited ${r.code} (continuing)`);
+      return r;
     } catch (err) {
       console.warn(`[wrapper] packetor-config sync failed (continuing): ${String(err)}`);
+      return null;
     }
+  };
+  let firstSync = null;
+  if (process.env.PACKETOR_CONFIG_SYNC !== "0" && fs.existsSync(packetorSync)) {
+    firstSync = await runPacketorSync();
   }
 
   // Sync gateway tokens in config with the current env var on every startup.
@@ -1915,6 +1922,10 @@ const server = app.listen(PORT, "0.0.0.0", async () => {
         console.error(`[wrapper] gateway failed to start at boot (attempt ${attempt}/5): ${String(err)}`);
         await sleep(15_000 * attempt);
       }
+    }
+    if (firstSync && syncNeedsRerun(firstSync)) {
+      console.log("[wrapper] packetor-config left something unapplied before the gateway was up; running it again");
+      await runPacketorSync();
     }
   }
 });
