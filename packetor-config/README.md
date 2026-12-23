@@ -7,6 +7,9 @@ start (from `src/server.js`, before the gateway starts, never fatal) and can be 
 railway ssh -- bash /app/packetor-config/sync.sh
 ```
 
+The steps run in this order: skills, mcporter, agents, then config (slow: one `openclaw` call per setting). The wrapper
+stops the script after 8 minutes (`packetor-config sync exited 124` in the logs); run it by hand if that happens.
+
 | Step | What | Source of truth |
 |---|---|---|
 | skills | clone/fast-forward `BreakNCo/packetor-skills` (`main`) into `/data/workspace/packetor-skills`; skips if the clone has local changes or is on another branch. Needs `GITHUB_PAT_TOKEN` (read-only, never written to disk) | env `PACKETOR_SKILLS_*` |
