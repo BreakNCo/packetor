@@ -8,7 +8,10 @@ railway ssh -- bash /app/packetor-config/sync.sh
 ```
 
 The steps run in this order: skills, mcporter, agents, then config (slow: one `openclaw` call per setting). The wrapper
-stops the script after 8 minutes (`packetor-config sync exited 124` in the logs); run it by hand if that happens.
+stops the script after 8 minutes (`packetor-config sync exited 124` in the logs).
+
+On a redeploy the previous container's gateway still owns the volume during that first run, so OpenClaw can refuse a
+`config set` (`config: FAILED to set ...`). The wrapper then runs the script once more after its own gateway is up.
 
 | Step | What | Source of truth |
 |---|---|---|
